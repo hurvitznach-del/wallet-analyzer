@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>מנתח ארנקים</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@300;400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#1a0f1f;--card:#24162b;--line:#3a2744;--ink:#f6eef8;--mut:#b9a6c4;--rose:#ff8fa3;--dusk:#8f7aa8;--in:#7ee0b5;--out:#ff8fa3}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Rubik,system-ui,sans-serif;overflow-x:clip}
+a{color:var(--rose)}
+.wrap{max-width:1100px;margin:auto;padding:0 16px}
+h1{font-size:clamp(32px,6vw,50px);line-height:1.05;font-weight:800;margin:0 0 8px}
+h2{font-size:22px;margin:0 0 12px}
+.mono{font-family:ui-monospace,Menlo,monospace;direction:ltr;unicode-bidi:embed;overflow-wrap:anywhere}
+button,select,input{font:inherit;font-size:16px;border-radius:12px;min-height:44px}
+button{background:var(--rose);color:#1a0f1f;border:0;padding:0 20px;font-weight:700;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);font-weight:400}
+:focus-visible{outline:3px solid var(--rose);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{padding:36px 0 26px;background:radial-gradient(circle at 15% 0%,#4a2350 0,transparent 60%)}
+.sub{color:var(--mut);max-width:62ch;margin:0 0 20px}
+form{display:flex;flex-wrap:wrap;gap:10px}
+form input{flex:1 1 320px;background:#120a16;color:var(--ink);border:1px solid var(--line);padding:0 14px;direction:ltr;text-align:left}
+form select{background:#120a16;color:var(--ink);border:1px solid var(--line);padding:0 10px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;font-size:14px;color:var(--mut);align-items:center}
+.chips button{min-height:36px;font-size:14px;padding:0 12px}
+.warn{font-size:13px;color:var(--mut);margin-top:14px}
+</style>
+<header>
+<div class="wrap">
+<h1>מה הארנק הזה עושה?</h1>
+<p class="sub">מדביקים כתובת ציבורית של ארנק ומקבלים ניתוח של הפעילות שלו: עם מי הוא עובד, באילו טוקנים הוא סוחר, באילו שעות הוא פעיל ואיזה סוג של משתמש הוא כנראה. קריאה בלבד, בלי לחבר ארנק.</p>
+<form id="f">
+<input id="addr" placeholder="0x… או bc1… / 1… / 3…" autocomplete="off" spellcheck="false" aria-label="כתובת ארנק">
+<select id="chain" aria-label="רשת">
+<option value="auto">זיהוי אוטומטי</option>
+<option value="eth">Ethereum</option>
+<option value="base">Base</option>
+<option value="arbitrum">Arbitrum</option>
+<option value="optimism">Optimism</option>
+<option value="polygon">Polygon</option>
+<option value="btc">Bitcoin</option>
+</select>
+<button type="submit">נתח</button>
+</form>
+<div class="chips" id="examples"></div>
+<div class="chips" id="recent"></div>
+<p class="warn">לעולם אל תזין כאן (ובשום אתר אחר) מילות שחזור (seed phrase) או מפתח פרטי. לניתוח צריך רק את הכתובת הציבורית.</p>
+</div>
+</header>
+
+<style>
+#status{padding:20px 0;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+.k{font-size:13px;color:var(--mut)}
+.v{font-size:28px;font-weight:700;line-height:1.2}
+.v small{font-size:15px;color:var(--mut);font-weight:400}
+section{margin:26px 0}
+.tags{display:flex;flex-wrap:wrap;gap:10px}
+.tag{background:#33203d;border-radius:14px;padding:14px 16px;flex:1 1 280px}
+.tag b{color:var(--rose);display:block;margin-bottom:4px}
+.tag p{margin:0;font-size:15px;color:var(--mut)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px}
+.bars{display:flex;align-items:flex-end;gap:3px;height:150px;direction:ltr}
+.bars div{flex:1;display:flex;flex-direction:column-reverse;height:100%}
+.bars i{display:block;background:var(--in);border-radius:3px 3px 0 0}
+.bars i.o{background:var(--out);border-radius:0}
+.axis{display:flex;justify-content:space-between;font-size:12px;color:var(--mut);direction:ltr;margin-top:4px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px}
+.row .bar{grid-column:1/-1;height:6px;background:#120a16;border-radius:3px}
+.row .bar span{display:block;height:100%;background:var(--dusk);border-radius:3px}
+.leg{font-size:13px;color:var(--mut);margin-bottom:8px}
+.leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-inline:6px 4px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:start;padding:8px 6px;border-bottom:1px solid var(--line)}
+th{color:var(--mut);font-weight:400}
+.scroll{overflow-x:auto}
+.in{color:var(--in)}.out{color:var(--out)}
+.note{font-size:13px;color:var(--mut)}
+.learn{background:#2b1834;border:1px solid var(--rose);border-radius:16px;padding:18px}
+.learn li{margin-bottom:8px}
+footer{padding:30px 0 50px;font-size:13px;color:var(--mut)}
+</style>
+<main class="wrap">
+<div id="status">⚠️ הקוד של האפליקציה לא רץ בחלון הזה. פתח את הקובץ בדפדפן רגיל (כרום) או דרך קישור GitHub Pages.</div>
+<div id="out"></div>
+</main>
+<footer class="wrap">הנתונים נמשכים ישירות מ-Blockscout (רשתות EVM) ומ-mempool.space (ביטקוין). הניתוח מבוסס על מאות העסקאות האחרונות של הארנק ועל כללי אצבע פשוטים, וזה לא ייעוץ השקעות. העובדה שארנק מסוים הרוויח בעבר לא אומרת שכדאי להעתיק אותו.</footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const HOSTS={eth:['eth.blockscout.com','ETH','Ethereum'],base:['base.blockscout.com','ETH','Base'],arbitrum:['arbitrum.blockscout.com','ETH','Arbitrum'],optimism:['optimism.blockscout.com','ETH','Optimism'],polygon:['polygon.blockscout.com','POL','Polygon']};
+const EXAMPLES=[['ויטליק בוטרין (מייסד אתריום)','0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045','eth'],['ארנק הג׳נסיס של ביטקוין','1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa','btc']];
+const fmt=(n,d=4)=>n==null||isNaN(n)?'—':Number(n).toLocaleString('en-US',{maximumFractionDigits:n!==0&&Math.abs(n)<1?d:2});
+const usd=n=>n==null||isNaN(n)?'—':'$'+Number(n).toLocaleString('en-US',{maximumFractionDigits:0});
+const short=a=>a?a.slice(0,6)+'…'+a.slice(-4):'—';
+const dt=t=>new Date(t).toLocaleDateString('he-IL',{day:'numeric',month:'short',year:'numeric'});
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function j(url){
+  for(let i=0;i<3;i++){
+    let r;
+    try{r=await fetch(url,{signal:AbortSignal.timeout?AbortSignal.timeout(25000):undefined})}
+    catch(e){throw new Error(e.name==='TimeoutError'?'השרת לא ענה בזמן':'הדפדפן חסם את הגישה לאינטרנט (קורה כשפותחים את הקובץ בתוך תצוגה מקדימה, ולא בכרום)')}
+    if(r.status===429){await sleep(1200*(i+1));continue}
+    if(r.status===404)return null;
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    return r.json();
+  }
+  throw new Error('יותר מדי בקשות, נסה שוב בעוד דקה');
+}
+const status=t=>$('status').textContent=t;
+
+function detect(a,sel){
+  if(sel!=='auto')return sel;
+  if(/^0x[0-9a-fA-F]{40}$/.test(a))return 'eth';
+  if(/^(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,62}$/.test(a))return 'btc';
+  return null;
+}
+
+async function loadEVM(a,key){
+  const [host,sym,name]=HOSTS[key];const B=`https://${host}/api/v2`;const al=a.toLowerCase();
+  status('טוען פרטי ארנק…');
+  const info=await j(`${B}/addresses/${a}`);
+  if(!info)return {empty:true,chainName:name};
+  const counters=await j(`${B}/addresses/${a}/counters`).catch(()=>null);
+  const price=parseFloat(info.exchange_rate)||null;
+  const txs=[];let p=null;
+  for(let i=0;i<5;i++){
+    status(`טוען עסקאות… (${txs.length})`);
+    const q=p?'?'+new URLSearchParams(p):'';
+    const r=await j(`${B}/addresses/${a}/transactions${q}`);if(!r)break;
+    for(const t of r.items||[]){
+      const from=t.from?.hash?.toLowerCase(),to=(t.to?.hash||t.created_contract?.hash||'').toLowerCase();
+      const dir=from===al?(to===al?'self':'out'):'in';
+      const cpObj=dir==='out'?(t.to||t.created_contract):t.from;
+      txs.push({hash:t.hash,time:Date.parse(t.timestamp),dir,value:(parseFloat(t.value)||0)/1e18,fee:dir!=='in'?(parseFloat(t.fee?.value)||0)/1e18:0,
+        cp:cpObj?.hash||'',cpName:cpObj?.name||cpObj?.ens_domain_name||'',cpContract:!!cpObj?.is_contract,
+        method:t.method||((parseFloat(t.value)||0)>0?'transfer':'—'),failed:t.status==='error'||(t.result&&t.result!=='success')});
+    }
+    p=r.next_page_params;if(!p)break;
+  }
+  const tt=[];p=null;
+  for(let i=0;i<3;i++){
+    status(`טוען העברות טוקנים… (${tt.length})`);
+    const q=p?'?'+new URLSearchParams(p):'';
+    const r=await j(`${B}/addresses/${a}/token-transfers${q}`).catch(()=>null);if(!r)break;
+    for(const t of r.items||[]){
+      const dir=t.to?.hash?.toLowerCase()===al?'in':'out';
+      const dec=+(t.total?.decimals??t.token?.decimals??18);
+      tt.push({time:Date.parse(t.timestamp),dir,symbol:t.token?.symbol||'?',type:t.token?.type||'',amount:t.total?.value!=null?parseFloat(t.total.value)/10**dec:null});
+    }
+    p=r.next_page_params;if(!p)break;
+  }
+  status('טוען יתרות טוקנים…');
+  const hold=[];let unpriced=0;
+  const h=await j(`${B}/addresses/${a}/tokens?type=ERC-20`).catch(()=>null);
+  for(const x of h?.items||[]){
+    const dec=+(x.token?.decimals??18),amt=parseFloat(x.value)/10**dec,rate=parseFloat(x.token?.exchange_rate);
+    if(rate)hold.push({symbol:x.token.symbol,name:x.token.name,amt,usd:amt*rate});else unpriced++;
+  }
+  hold.sort((a,b)=>b.usd-a.usd);
+  const bal=(parseFloat(info.coin_balance)||0)/1e18;
+  return {chainName:name,sym,price,bal,isContract:info.is_contract,ens:info.ens_domain_name,label:info.name,
+    totalTx:+counters?.transactions_count||null,totalTT:+counters?.token_transfers_count||null,txs,tt,hold,unpriced,
+    txUrl:h=>`https://${host}/tx/${h}`,addrUrl:x=>`https://${host}/address/${x}`};
+}
+
+async function loadBTC(a){
+  const B='https://mempool.space/api';
+  status('טוען פרטי ארנק…');
+  const info=await j(`${B}/address/${a}`);
+  if(!info)return {empty:true,chainName:'Bitcoin'};
+  const pr=await j(`${B}/v1/prices`).catch(()=>null);
+  const cs=info.chain_stats,ms=info.mempool_stats;
+  const bal=(cs.funded_txo_sum-cs.spent_txo_sum+ms.funded_txo_sum-ms.spent_txo_sum)/1e8;
+  const raw=[];let r=await j(`${B}/address/${a}/txs`)||[];raw.push(...r);
+  for(let i=0;i<4&&r.length>=25;i++){
+    const last=[...raw].reverse().find(t=>t.status?.confirmed);if(!last)break;
+    status(`טוען עסקאות… (${raw.length})`);
+    r=await j(`${B}/address/${a}/txs/chain/${last.txid}`)||[];raw.push(...r);
+  }
+  const txs=raw.map(t=>{
+    let got=0,sent=0;
+    for(const o of t.vout)if(o.scriptpubkey_address===a)got+=o.value;
+    for(const i of t.vin)if(i.prevout?.scriptpubkey_address===a)sent+=i.prevout.value;
+    const net=got-sent,dir=sent>0?(got>=sent&&t.vout.every(o=>o.scriptpubkey_address===a)?'self':'out'):'in';
+    const cp=dir==='out'?(t.vout.find(o=>o.scriptpubkey_address&&o.scriptpubkey_address!==a)?.scriptpubkey_address):(t.vin.find(i=>i.prevout?.scriptpubkey_address!==a)?.prevout?.scriptpubkey_address);
+    const m=t.vin.length>=5&&t.vout.length<=2?'איחוד (consolidation)':t.vout.length>=10?'תשלום מרובה נמענים':dir==='out'?'שליחה':'קבלה';
+    return {hash:t.txid,time:t.status?.block_time?t.status.block_time*1000:Date.now(),dir,value:Math.abs(net)/1e8,fee:sent>0?t.fee/1e8:0,cp:cp||'',cpName:'',method:m,failed:false};
+  });
+  return {chainName:'Bitcoin',sym:'BTC',price:pr?.USD||null,bal,totalTx:cs.tx_count+ms.tx_count,txs,tt:[],hold:[],unpriced:0,
+    txUrl:h=>`https://mempool.space/tx/${h}`,addrUrl:x=>`https://mempool.space/address/${x}`};
+}
+
+const group=(arr,keyFn)=>{const m=new Map();for(const x of arr){const k=keyFn(x);if(k==null)continue;const g=m.get(k)||[];g.push(x);m.set(k,g)}return [...m.entries()]};
+const DEX=/swap|exactinput|exactoutput|multicall|execute|fill|trade|uniswap|1inch|0x/i;
+const EXCH=/binance|coinbase|kraken|okx|bybit|kucoin|bitfinex|gemini|crypto\.com|htx|huobi|gate/i;
+
+function analyze(d,a){
+  const txs=d.txs.filter(t=>t.time).sort((x,y)=>x.time-y.time);
+  const n=txs.length,first=txs[0]?.time,last=txs[n-1]?.time;
+  const ageDays=first?Math.max(1,(Date.now()-first)/864e5):0;
+  const ins=txs.filter(t=>t.dir==='in'),outs=txs.filter(t=>t.dir!=='in');
+  const days=group(txs,t=>new Date(t.time).toDateString());
+  const maxDay=Math.max(0,...days.map(x=>x[1].length));
+  const gaps=txs.slice(1).map((t,i)=>t.time-txs[i].time).sort((x,y)=>x-y);
+  const medGap=gaps.length?gaps[Math.floor(gaps.length/2)]:null;
+  const hours=Array(24).fill(0);for(const t of txs)hours[new Date(t.time).getHours()]++;
+  const methods=group(txs,t=>t.method).map(([k,v])=>[k,v.length]).sort((x,y)=>y[1]-x[1]);
+  const cps=group(txs.filter(t=>t.cp),t=>t.cp.toLowerCase()).map(([k,v])=>({addr:v[0].cp,name:v.find(x=>x.cpName)?.cpName||'',contract:v[0].cpContract,n:v.length,vol:v.reduce((s,x)=>s+x.value,0)})).sort((x,y)=>y.n-x.n);
+  const toks=group(d.tt,t=>t.symbol).map(([k,v])=>({sym:k,in:v.filter(x=>x.dir==='in').length,out:v.filter(x=>x.dir==='out').length,n:v.length,nft:/721|1155/.test(v[0].type)})).sort((x,y)=>y.n-x.n);
+  const months=group(txs,t=>{const x=new Date(t.time);return x.getFullYear()*100+x.getMonth()}).sort((x,y)=>x[0]-y[0]).slice(-18).map(([k,v])=>({k,in:v.filter(t=>t.dir==='in').length,out:v.filter(t=>t.dir!=='in').length}));
+  const swapN=txs.filter(t=>DEX.test(t.method)).length,approveN=txs.filter(t=>/approve/i.test(t.method)).length;
+  const failed=txs.filter(t=>t.failed).length;
+  const exchN=cps.filter(c=>EXCH.test(c.name)).reduce((s,c)=>s+c.n,0);
+  const peak=hours.indexOf(Math.max(...hours));
+  const tags=[];const learn=[];
+  if(d.isContract){tags.push(['זה חוזה חכם, לא ארנק של אדם','הכתובת היא קוד שרץ על הבלוקצ׳יין (פרוטוקול, ארנק מרובה חתימות או בוט). הפעילות שלו משקפת את מי שמשתמש בו, לא החלטות של אדם אחד.']);}
+  if(d.ens)tags.push(['יש לו שם ENS: '+d.ens,'הבעלים רשם שם קריא לכתובת. זה סימן שהוא משתמש ותיק ולא מסתתר.']);
+  if(ageDays&&ageDays<30&&(!d.totalTx||d.totalTx<=n))tags.push(['ארנק חדש','הפעילות הראשונה שנמצאה היא מלפני פחות מחודש. ארנקים חדשים שמקבלים הרבה כסף בבת אחת שייכים לפעמים ללווייתנים שפתחו כתובת נקייה, ולפעמים לרמאים.']);
+  if(maxDay>=40||(medGap!=null&&medGap<90e3&&n>50))tags.push(['נראה כמו בוט','עד '+maxDay+' עסקאות ביום אחד, ועסקאות צפופות מאוד. אדם לא סוחר כך ידנית. העתקה של בוט כמעט אף פעם לא עובדת, כי הוא מנצל פערי זמן של שניות.']);
+  if(n&&swapN/n>.25){tags.push(['סוחר פעיל בבורסות מבוזרות',Math.round(swapN/n*100)+'% מהעסקאות הן החלפות (swap) של טוקנים. כדאי לבדוק בטבלת הטוקנים מה הוא קונה ומה הוא מוכר.']);learn.push('בטבלת הטוקנים: טוקן עם הרבה "נכנס" ומעט "יצא" זה משהו שהארנק צובר, וההפך זה משהו שהוא מוכר.');}
+  if(ins.length>outs.length*3&&n>10)tags.push(['בעיקר מקבל ומחזיק','רוב העסקאות הן קבלות כסף, ומעט מאוד יוצא. זה דפוס של "HODL", כלומר קונים ומחזיקים לטווח ארוך.']);
+  if(exchN/Math.max(1,n)>.2)tags.push(['מתנהל מול בורסות מרכזיות','חלק גדול מהפעילות מול כתובות של בורסות כמו Binance או Coinbase. העברה גדולה לבורסה מסמנת לפעמים כוונה למכור.']);
+  if(approveN>=5){tags.push(['נתן הרבה אישורי גישה (approve)',approveN+' אישורים לחוזים לבזבז טוקנים בשמו. זה נורמלי ב-DeFi, אבל אישור לחוזה זדוני הוא אחת הדרכים הנפוצות לגנוב כסף.']);learn.push('בארנק שלך: בדוק מדי פעם את אישורי הגישה שנתת (למשל ב-revoke.cash) ובטל את מה שאתה לא צריך.');}
+  if(d.unpriced>=5){tags.push(['הרבה טוקנים לא מוכרים',d.unpriced+' טוקנים בלי מחיר שוק. לרוב אלה איירדרופים של ספאם שנשלחו כדי לפתות אותך להיכנס לאתר זדוני.']);learn.push('אל תנסה למכור או "לממש" טוקנים מוזרים שהופיעו בארנק שלך, וגם לא להיכנס לאתר שכתוב בשם שלהם.');}
+  if(failed/Math.max(1,outs.length)>.1)tags.push(['הרבה עסקאות שנכשלו',failed+' עסקאות נכשלו, ועל כל אחת מהן שולמה עמלה. זה קורה כשסוחרים מהר מדי או עם הגדרות slippage נמוכות.']);
+  if(n>=20)tags.push(['שעת שיא: '+peak+':00 (שעון ישראל)','רוב הפעילות מתרכזת סביב השעה הזו, וזה רמז לאזור הזמן של הבעלים.']);
+  learn.push('ארנק "מצליח" שאתה רואה בדיעבד הוא הטיית שורד: אתה לא רואה את אלפי הארנקים שעשו בדיוק אותו דבר והפסידו.');
+  learn.push('כשאתה מאתר ארנק מעניין, תעקוב אחריו כמה שבועות לפני שאתה מעתיק משהו. כך תבין אם הוא באמת עקבי.');
+  return {n,first,last,ageDays,ins,outs,maxDay,hours,methods,cps,toks,months,failed,
+    inVol:ins.reduce((s,t)=>s+t.value,0),outVol:outs.reduce((s,t)=>s+t.value,0),fees:txs.reduce((s,t)=>s+t.fee,0),
+    activeDays:days.length,tags,learn,recent:[...txs].reverse().slice(0,25)};
+}
+
+function listRows(items,valFn,labelFn){
+  const max=Math.max(1,...items.map(valFn));
+  return items.map(x=>`<div class="row"><span>${labelFn(x)}</span><b>${esc(valFn(x))}</b><div class="bar"><span style="width:${valFn(x)/max*100}%"></span></div></div>`).join('')||'<p class="note">אין נתונים</p>';
+}
+
+function render(d,A,a){
+  const sym=d.sym,P=d.price;
+  const sample=d.totalTx&&d.totalTx>A.n?`הניתוח מבוסס על ${A.n} העסקאות האחרונות מתוך ${fmt(d.totalTx)}.`:`נותחו כל ${A.n} העסקאות.`;
+  const mmax=Math.max(1,...A.months.map(m=>m.in+m.out)),hmax=Math.max(1,...A.hours);
+  const holdUsd=d.hold.reduce((s,h)=>s+h.usd,0);
+  const cpLabel=c=>`${c.name?esc(c.name)+' · ':''}<a class="mono" href="${esc(d.addrUrl(c.addr))}" target="_blank" rel="noopener">${esc(short(c.addr))}</a>${c.contract&&!c.name?' <span class="note">(חוזה)</span>':''}`;
+  $('out').innerHTML=`
+  <section>
+    <div class="k">${esc(d.chainName)}${d.label?' · '+esc(d.label):''}</div>
+    <h2 class="mono">${esc(a)}</h2>
+    <p class="note">${sample} <a href="${esc(d.addrUrl(a))}" target="_blank" rel="noopener">פתח בסייר הבלוקים</a></p>
+  </section>
+  <div class="grid">
+    <div class="card"><div class="k">יתרה</div><div class="v">${fmt(d.bal)} <small>${esc(sym)}</small></div><div class="note">${usd(P?d.bal*P:null)}</div></div>
+    ${d.hold.length?`<div class="card"><div class="k">שווי טוקנים</div><div class="v">${usd(holdUsd)}</div><div class="note">${d.hold.length} טוקנים עם מחיר${d.unpriced?' · '+d.unpriced+' בלי מחיר':''}</div></div>`:''}
+    <div class="card"><div class="k">עסקאות</div><div class="v">${fmt(d.totalTx||A.n)}</div><div class="note">${A.ins.length} נכנסות · ${A.outs.length} יוצאות (במדגם)</div></div>
+    <div class="card"><div class="k">פעילות</div><div class="v">${A.first?Math.round(A.ageDays):'—'} <small>ימים</small></div><div class="note">${A.first?dt(A.first)+' עד '+dt(A.last):'אין פעילות'}</div></div>
+    <div class="card"><div class="k">זרם כספים (במדגם)</div><div class="v"><span class="in">+${fmt(A.inVol,3)}</span> <span class="out">−${fmt(A.outVol,3)}</span></div><div class="note">${esc(sym)} · עמלות ששולמו: ${fmt(A.fees,5)}</div></div>
+    <div class="card"><div class="k">קצב</div><div class="v">${A.activeDays?fmt(A.n/A.activeDays):'—'} <small>ביום פעיל</small></div><div class="note">שיא: ${A.maxDay} ביום · ${A.failed} נכשלו</div></div>
+  </div>
+
+  <section><h2>מה אפשר להבין מהארנק הזה</h2><div class="tags">${A.tags.map(([b,p])=>`<div class="tag"><b>${esc(b)}</b><p>${esc(p)}</p></div>`).join('')||'<p class="note">אין מספיק פעילות כדי לזהות דפוס.</p>'}</div></section>
+
+  <div class="cols">
+    <div class="card"><h2>פעילות לפי חודש</h2><div class="leg"><i style="background:var(--in)"></i>נכנסות<i style="background:var(--out)"></i>יוצאות</div>
+      <div class="bars">${A.months.map(m=>`<div title="${m.k%100+1}/${Math.floor(m.k/100)}: ${m.in} נכנסות, ${m.out} יוצאות"><i style="height:${m.in/mmax*100}%"></i><i class="o" style="height:${m.out/mmax*100}%"></i></div>`).join('')}</div>
+      <div class="axis"><span>${A.months[0]?(A.months[0].k%100+1)+'/'+Math.floor(A.months[0].k/100):''}</span><span>${A.months.length?(A.months.at(-1).k%100+1)+'/'+Math.floor(A.months.at(-1).k/100):''}</span></div></div>
+    <div class="card"><h2>באילו שעות הוא פעיל</h2><div class="leg">שעון ישראל</div>
+      <div class="bars">${A.hours.map((h,i)=>`<div title="${i}:00 · ${h}"><i style="height:${h/hmax*100}%;background:var(--dusk)"></i></div>`).join('')}</div>
+      <div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div></div>
+  </div>
+
+  <section class="cols">
+    <div class="card"><h2>עם מי הוא עובד הכי הרבה</h2>${listRows(A.cps.slice(0,8),c=>c.n,cpLabel)}<p class="note">שם מופיע כשהסייר מזהה את הכתובת (בורסה, פרוטוקול וכדומה).</p></div>
+    <div class="card"><h2>סוגי פעולות</h2>${listRows(A.methods.slice(0,8),m=>m[1],m=>`<span class="mono">${esc(m[0])}</span>`)}<p class="note">swap היא החלפת טוקנים, approve היא מתן הרשאה לחוזה, ו-transfer היא העברה פשוטה.</p></div>
+  </section>
+
+  ${A.toks.length?`<section class="card"><h2>טוקנים שעברו בארנק</h2><div class="scroll"><table><thead><tr><th>טוקן</th><th>נכנס</th><th>יצא</th><th>מגמה</th></tr></thead><tbody>${A.toks.slice(0,12).map(t=>`<tr><td><b>${esc(t.sym)}</b>${t.nft?' <span class="note">NFT</span>':''}</td><td class="in">${t.in}</td><td class="out">${t.out}</td><td class="note">${t.in>t.out*2?'צובר':t.out>t.in*2?'מוכר / מוציא':'מעורב'}</td></tr>`).join('')}</tbody></table></div></section>`:''}
+
+  ${d.hold.length?`<section class="card"><h2>מה הוא מחזיק עכשיו</h2>${listRows(d.hold.slice(0,10),h=>Math.round(h.usd),h=>`<b>${esc(h.symbol)}</b> <span class="note">${fmt(h.amt)}</span>`)}<p class="note">שווי בדולרים לפי מחיר נוכחי.</p></section>`:''}
+
+  <section class="card"><h2>עסקאות אחרונות</h2><div class="scroll"><table><thead><tr><th>תאריך</th><th>כיוון</th><th>סכום</th><th>פעולה</th><th>מול</th></tr></thead><tbody>
+  ${A.recent.map(t=>`<tr><td><a href="${esc(d.txUrl(t.hash))}" target="_blank" rel="noopener">${dt(t.time)}</a></td><td class="${t.dir==='in'?'in':'out'}">${t.dir==='in'?'נכנס':t.dir==='self'?'לעצמו':'יוצא'}${t.failed?' ✕':''}</td><td>${fmt(t.value)} ${esc(sym)}</td><td class="mono">${esc(t.method)}</td><td>${t.cpName?esc(t.cpName):`<span class="mono">${esc(short(t.cp))}</span>`}</td></tr>`).join('')}
+  </tbody></table></div></section>
+
+  <section class="learn"><h2>שיעורים לקחת מכאן</h2><ul>${A.learn.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></section>`;
+}
+
+function getRecent(){try{return JSON.parse(localStorage.getItem('wa-recent')||'[]')}catch{return []}}
+function saveRecent(a,c){try{const r=getRecent().filter(x=>x[0]!==a);r.unshift([a,c]);localStorage.setItem('wa-recent',JSON.stringify(r.slice(0,6)))}catch{}drawRecent()}
+function drawRecent(){const r=getRecent();$('recent').innerHTML=r.length?'אחרונים: '+r.map(([a,c])=>`<button class="ghost mono" data-a="${esc(a)}" data-c="${esc(c)}">${esc(short(a))}</button>`).join(''):''}
+$('examples').innerHTML='לנסות: '+EXAMPLES.map(([n,a,c])=>`<button class="ghost" data-a="${a}" data-c="${c}">${n}</button>`).join('');
+
+async function run(){
+  const a=$('addr').value.trim(),key=detect(a,$('chain').value);
+  $('out').innerHTML='';status('מתחיל…');
+  if(!a){status('הדבק כתובת ארנק ולחץ "נתח".');return}
+  if(!key){status('הכתובת לא נראית כמו כתובת אתריום (0x…) או ביטקוין (bc1… / 1… / 3…).');return}
+  if(key==='btc'&&a.startsWith('0x')||key!=='btc'&&!a.startsWith('0x')){status('הכתובת לא מתאימה לרשת שנבחרה.');return}
+  try{
+    const d=key==='btc'?await loadBTC(a):await loadEVM(a,key);
+    if(d.empty){status(`לכתובת הזו אין פעילות ב-${d.chainName}. אם זה ארנק EVM, נסה לבחור רשת אחרת (Base, Arbitrum…).`);return}
+    status('');render(d,analyze(d,a),a);saveRecent(a,key);
+  }catch(e){status('שגיאה בטעינה: '+e.message+'. בדוק את החיבור לאינטרנט ונסה שוב.')}
+}
+$('f').addEventListener('submit',e=>{e.preventDefault();run()});
+document.addEventListener('click',e=>{const b=e.target.closest('button[data-a]');if(!b)return;$('addr').value=b.dataset.a;$('chain').value=b.dataset.c;run()});
+drawRecent();
+status('');
+addEventListener('error',e=>status('שגיאה: '+e.message));
+addEventListener('unhandledrejection',e=>status('שגיאה: '+(e.reason?.message||e.reason)));
+}
+</script>
+</body>
+</html>
