@@ -89,6 +89,13 @@ th{color:var(--mut);font-weight:400}
 .learn{background:#2b1834;border:1px solid var(--rose);border-radius:16px;padding:18px}
 .learn li{margin-bottom:8px}
 footer{padding:30px 0 50px;font-size:13px;color:var(--mut)}
+.pdfhead{display:none}
+@media print{header,footer,#pdf,#status{display:none}body{--bg:#fff;--card:#fff;--line:#ddd;--ink:#000;--mut:#444}.pdfhead{display:block}.card,.tag,tr{break-inside:avoid}}
+body.pdfmode{--bg:#fff;--card:#fff;--line:#ddd;--ink:#1a0f1f;--mut:#555;--rose:#c2185b;--in:#0a8a5a;--out:#c2185b;--dusk:#6b5a85}
+.pdfmode #out{width:820px;max-width:none;background:#fff;padding:10px}
+.pdfmode .pdfhead{display:block;font-size:18px;margin-bottom:10px;padding-bottom:8px;border-bottom:2px solid #c2185b}
+.pdfmode #pdf{display:none}
+.pdfmode .tag{background:#f8f0f6}.pdfmode .learn{background:#fff5f8}.pdfmode .row .bar{background:#eee}
 </style>
 <main class="wrap">
 <div id="status">⚠️ הקוד של האפליקציה לא רץ בחלון הזה. פתח את הקובץ בדפדפן רגיל (כרום) או דרך קישור GitHub Pages.</div>
@@ -278,6 +285,8 @@ function render(d,A,a){
   const cpLabel=c=>`${c.name?esc(c.name)+' · ':''}<a class="mono" href="${esc(d.addrUrl(c.addr))}" target="_blank" rel="noopener">${esc(short(c.addr))}</a>${c.contract&&!c.name?' <span class="note">(חוזה)</span>':''}`;
   $('out').innerHTML=`
   <section>
+    <div class="pdfhead"><b>דוח ניתוח ארנק</b> · הופק ב-${new Date().toLocaleString('he-IL',{dateStyle:'medium',timeStyle:'short'})}</div>
+    <button id="pdf" class="ghost" type="button" style="float:left">ייצוא ל-PDF</button>
     <div class="k">${esc(d.chainName)}${d.label?' · '+esc(d.label):''}</div>
     <h2 class="mono">${esc(a)}</h2>
     <p class="note">${sample} <a href="${esc(d.addrUrl(a))}" target="_blank" rel="noopener">פתח בסייר הבלוקים</a></p>
@@ -332,10 +341,26 @@ async function run(){
   try{
     const d=key==='btc'?await loadBTC(a):await loadEVM(a,key);
     if(d.empty){status(`לכתובת הזו אין פעילות ב-${d.chainName}. אם זה ארנק EVM, נסה לבחור רשת אחרת (Base, Arbitrum…).`);return}
-    status('');render(d,analyze(d,a),a);saveRecent(a,key);
+    status('');render(d,analyze(d,a),a);saveRecent(a,key);cur=a;
   }catch(e){status('שגיאה בטעינה: '+e.message+'. בדוק את החיבור לאינטרנט ונסה שוב.')}
 }
 $('f').addEventListener('submit',e=>{e.preventDefault();run()});
+let cur='',lib=null;
+const loadLib=()=>lib||(lib=new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';s.onload=ok;s.onerror=()=>{lib=null;no(new Error('load'))};document.head.appendChild(s)}));
+async function exportPdf(btn){
+  btn.disabled=true;btn.textContent='מכין PDF…';
+  try{
+    await loadLib();
+    document.body.classList.add('pdfmode');
+    await html2pdf().set({margin:8,filename:`wallet-${cur.slice(0,8)}-${new Date().toISOString().slice(0,10)}.pdf`,
+      image:{type:'jpeg',quality:0.95},html2canvas:{scale:2,backgroundColor:'#ffffff',useCORS:true},
+      jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:['css'],avoid:['.card','.tag','tr','.learn','.row']}}).from($('out')).save();
+  }catch(e){
+    document.body.classList.remove('pdfmode');
+    try{window.print()}catch{status('לא הצלחתי ליצור PDF. נסה לפתוח את הדף בכרום רגיל.')}
+  }finally{document.body.classList.remove('pdfmode');btn.disabled=false;btn.textContent='ייצוא ל-PDF'}
+}
+document.addEventListener('click',e=>{if(e.target.id==='pdf')exportPdf(e.target)});
 document.addEventListener('click',e=>{const b=e.target.closest('button[data-a]');if(!b)return;$('addr').value=b.dataset.a;$('chain').value=b.dataset.c;run()});
 drawRecent();
 status('');
