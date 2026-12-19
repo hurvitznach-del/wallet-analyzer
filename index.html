@@ -34,6 +34,31 @@ form select{background:#120a16;color:var(--ink);border:1px solid var(--line);pad
 .chips button{min-height:36px;font-size:14px;padding:0 12px}
 .warn{font-size:13px;color:var(--mut);margin-top:14px}
 </style>
+<style>
+nav.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;padding:8px 16px;background:#1a0f1fee;backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
+.burger{background:none;border:0;width:44px;padding:10px;display:flex;flex-direction:column;justify-content:center;gap:5px}
+.burger span{display:block;height:3px;background:var(--ink);border-radius:2px}
+#scrim{position:fixed;inset:0;background:#0009;z-index:30;display:none}
+#drawer{position:fixed;top:0;bottom:0;right:0;width:min(86vw,360px);background:#24162b;z-index:31;padding:18px 16px;overflow-y:auto;transform:translateX(105%);transition:transform .2s;box-shadow:-8px 0 30px #0008}
+body.menu #drawer{transform:none}body.menu #scrim{display:block}
+.mi{display:block;width:100%;text-align:start;background:none;color:var(--ink);border:0;border-bottom:1px solid var(--line);border-radius:0;font-weight:500;padding:0 4px}
+.mi.open{color:var(--rose)}
+.hist{padding:6px 0 12px}
+.h{display:flex;align-items:center;gap:8px;padding:8px 4px;border-bottom:1px solid #ffffff10}
+.h button.go{flex:1;background:none;color:var(--ink);border:0;text-align:start;padding:0;font-weight:400;min-height:44px}
+.h small{display:block;color:var(--mut);font-size:12px}
+.h .del{background:none;color:var(--mut);border:0;padding:0 10px;font-size:20px;font-weight:400}
+</style>
+<nav class="top"><button class="burger" id="menuBtn" aria-label="תפריט" aria-expanded="false" aria-controls="drawer" type="button"><span></span><span></span><span></span></button><b>מנתח ארנקים</b></nav>
+<div id="scrim"></div>
+<aside id="drawer" aria-label="תפריט">
+<h2>תפריט</h2>
+<button class="mi open" id="miHist" type="button">כתובות שבדקתי</button>
+<div class="hist" id="histList"></div>
+<button class="mi" id="miNew" type="button">ניתוח חדש</button>
+<button class="mi" id="miClear" type="button">מחיקת כל ההיסטוריה</button>
+</aside>
+
 <header>
 <div class="wrap">
 <h1>מה הארנק הזה עושה?</h1>
@@ -52,7 +77,6 @@ form select{background:#120a16;color:var(--ink);border:1px solid var(--line);pad
 <button type="submit">נתח</button>
 </form>
 <div class="chips" id="examples"></div>
-<div class="chips" id="recent"></div>
 <p class="warn">לעולם אל תזין כאן (ובשום אתר אחר) מילות שחזור (seed phrase) או מפתח פרטי. לניתוח צריך רק את הכתובת הציבורית.</p>
 </div>
 </header>
@@ -90,12 +114,14 @@ th{color:var(--mut);font-weight:400}
 .learn li{margin-bottom:8px}
 footer{padding:30px 0 50px;font-size:13px;color:var(--mut)}
 .pdfhead{display:none}
-@media print{header,footer,#pdf,#status{display:none}body{--bg:#fff;--card:#fff;--line:#ddd;--ink:#000;--mut:#444}.pdfhead{display:block}.card,.tag,tr{break-inside:avoid}}
-body.pdfmode{--bg:#fff;--card:#fff;--line:#ddd;--ink:#1a0f1f;--mut:#555;--rose:#c2185b;--in:#0a8a5a;--out:#c2185b;--dusk:#6b5a85}
-.pdfmode #out{width:820px;max-width:none;background:#fff;padding:10px}
-.pdfmode .pdfhead{display:block;font-size:18px;margin-bottom:10px;padding-bottom:8px;border-bottom:2px solid #c2185b}
-.pdfmode #pdf{display:none}
-.pdfmode .tag{background:#f8f0f6}.pdfmode .learn{background:#fff5f8}.pdfmode .row .bar{background:#eee}
+@media print{header,footer,#pdf,#status,.nopdf{display:none}body{--bg:#fff;--card:#fff;--line:#ddd;--ink:#000;--mut:#444}.pdfhead{display:block}.card,.tag,tr{break-inside:avoid}}
+.pdfsheet{--bg:#fff;--card:#fff;--line:#ddd;--ink:#1a0f1f;--mut:#555;--rose:#c2185b;--in:#0a8a5a;--out:#c2185b;--dusk:#6b5a85;width:820px;background:#fff;color:var(--ink);padding:10px}
+.pdfwrap{position:fixed;top:0;left:-10000px}
+.pdfsheet .pdfhead{display:block;font-size:18px;margin-bottom:10px;padding-bottom:8px;border-bottom:2px solid #c2185b}
+.pdfsheet .tag{background:#f8f0f6}.pdfsheet .learn{background:#fff5f8}.pdfsheet .row .bar{background:#eee}
+.saved{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:#2b1834;border-radius:12px;padding:8px 14px;margin-top:10px;font-size:14px;color:var(--mut)}
+.saved button{min-height:38px;font-size:14px}
+@media print{.saved,nav.top,#drawer,#scrim{display:none!important}}
 </style>
 <main class="wrap">
 <div id="status">⚠️ הקוד של האפליקציה לא רץ בחלון הזה. פתח את הקובץ בדפדפן רגיל (כרום) או דרך קישור GitHub Pages.</div>
@@ -200,8 +226,7 @@ async function loadEVM(a,key){
   hold.sort((a,b)=>b.usd-a.usd);
   const bal=(parseFloat(info.coin_balance)||0)/1e18;
   return {chainName:name,sym,price,bal,isContract:info.is_contract,ens:info.ens_domain_name,label:info.name,
-    totalTx:+counters?.transactions_count||null,totalTT:+counters?.token_transfers_count||null,txs,tt,hold,unpriced,partial,
-    txUrl:h=>`https://${host}/tx/${h}`,addrUrl:x=>`https://${host}/address/${x}`};
+    totalTx:+counters?.transactions_count||null,totalTT:+counters?.token_transfers_count||null,txs,tt,hold,unpriced,partial};
 }
 
 async function loadBTC(a){
@@ -227,8 +252,7 @@ async function loadBTC(a){
     const m=t.vin.length>=5&&t.vout.length<=2?'איחוד (consolidation)':t.vout.length>=10?'תשלום מרובה נמענים':dir==='out'?'שליחה':'קבלה';
     return {hash:t.txid,time:t.status?.block_time?t.status.block_time*1000:Date.now(),dir,value:Math.abs(net)/1e8,fee:sent>0?t.fee/1e8:0,cp:cp||'',cpName:'',method:m,failed:false};
   });
-  return {chainName:'Bitcoin',sym:'BTC',price:pr?.USD||null,bal,totalTx:cs.tx_count+ms.tx_count,txs,tt:[],hold:[],unpriced:0,
-    txUrl:h=>`https://mempool.space/tx/${h}`,addrUrl:x=>`https://mempool.space/address/${x}`};
+  return {chainName:'Bitcoin',sym:'BTC',price:pr?.USD||null,bal,totalTx:cs.tx_count+ms.tx_count,txs,tt:[],hold:[],unpriced:0};
 }
 
 const group=(arr,keyFn)=>{const m=new Map();for(const x of arr){const k=keyFn(x);if(k==null)continue;const g=m.get(k)||[];g.push(x);m.set(k,g)}return [...m.entries()]};
@@ -327,10 +351,23 @@ function render(d,A,a){
   <section class="learn"><h2>שיעורים לקחת מכאן</h2><ul>${A.learn.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></section>`;
 }
 
-function getRecent(){try{return JSON.parse(localStorage.getItem('wa-recent')||'[]')}catch{return []}}
-function saveRecent(a,c){try{const r=getRecent().filter(x=>x[0]!==a);r.unshift([a,c]);localStorage.setItem('wa-recent',JSON.stringify(r.slice(0,6)))}catch{}drawRecent()}
-function drawRecent(){const r=getRecent();$('recent').innerHTML=r.length?'אחרונים: '+r.map(([a,c])=>`<button class="ghost mono" data-a="${esc(a)}" data-c="${esc(c)}">${esc(short(a))}</button>`).join(''):''}
-$('examples').innerHTML='לנסות: '+EXAMPLES.map(([n,a,c])=>`<button class="ghost" data-a="${a}" data-c="${c}">${n}</button>`).join('');
+const urls=k=>{const h=k==='btc'?'mempool.space':HOSTS[k][0];return {txUrl:x=>`https://${h}/tx/${x}`,addrUrl:x=>`https://${h}/address/${x}`}};
+const CK='wa-cache-v1';
+function getCache(){try{return JSON.parse(localStorage.getItem(CK)||'[]')}catch{return []}}
+function putCache(list){for(let n=list.length;n>0;n--){try{localStorage.setItem(CK,JSON.stringify(list.slice(0,n)));return}catch{}}}
+function saveReport(a,key,d){const list=getCache().filter(x=>!(x.a===a&&x.key===key));list.unshift({a,key,at:Date.now(),d});putCache(list.slice(0,10));drawHist()}
+const when=t=>new Date(t).toLocaleString('he-IL',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+let cur='',curKey='',lib=null;
+function show(a,key,d,at){
+  Object.assign(d,urls(key));cur=a;curKey=key;
+  render(d,analyze(d,a),a);
+  $('out').insertAdjacentHTML('afterbegin',`<div class="saved nopdf"><span>הנתונים נטענו ב-${esc(when(at))}</span><button class="ghost" id="refresh" type="button">רענן נתונים</button></div>`);
+}
+function drawHist(){
+  const list=getCache();
+  $('histList').innerHTML=list.length?list.map((x,i)=>`<div class="h"><button class="go" data-i="${i}" type="button"><span class="mono">${esc(short(x.a))}</span>${x.d.label||x.d.ens?' · '+esc(x.d.label||x.d.ens):''}<small>${esc(x.d.chainName)} · ${esc(when(x.at))}</small></button><button class="del" data-del="${i}" aria-label="מחק" type="button">×</button></div>`).join(''):'<p class="note">עוד לא בדקת כתובות.</p>';
+}
+$('examples').innerHTML='לנסות: '+EXAMPLES.map(([n,a,c])=>`<button class="ghost" data-a="${a}" data-c="${c}" type="button">${n}</button>`).join('');
 
 async function run(){
   const a=$('addr').value.trim(),key=detect(a,$('chain').value);
@@ -341,29 +378,67 @@ async function run(){
   try{
     const d=key==='btc'?await loadBTC(a):await loadEVM(a,key);
     if(d.empty){status(`לכתובת הזו אין פעילות ב-${d.chainName}. אם זה ארנק EVM, נסה לבחור רשת אחרת (Base, Arbitrum…).`);return}
-    status('');render(d,analyze(d,a),a);saveRecent(a,key);cur=a;
+    status('');saveReport(a,key,d);show(a,key,d,Date.now());
   }catch(e){status('שגיאה בטעינה: '+e.message+'. בדוק את החיבור לאינטרנט ונסה שוב.')}
 }
 $('f').addEventListener('submit',e=>{e.preventDefault();run()});
-let cur='',lib=null;
+
+const setMenu=o=>{document.body.classList.toggle('menu',o);$('menuBtn').setAttribute('aria-expanded',o)};
+$('menuBtn').addEventListener('click',()=>{drawHist();setMenu(true)});
+$('scrim').addEventListener('click',()=>setMenu(false));
+addEventListener('keydown',e=>{if(e.key==='Escape')setMenu(false)});
+$('miHist').addEventListener('click',e=>{const o=$('histList').hidden=!$('histList').hidden;e.target.classList.toggle('open',!o)});
+$('miNew').addEventListener('click',()=>{setMenu(false);$('out').innerHTML='';$('addr').value='';$('chain').value='auto';scrollTo(0,0);$('addr').focus()});
+$('miClear').addEventListener('click',e=>{
+  const b=e.target;if(!b.dataset.sure){b.dataset.sure=1;b.textContent='לחץ שוב כדי למחוק הכול';setTimeout(()=>{delete b.dataset.sure;b.textContent='מחיקת כל ההיסטוריה'},4000);return}
+  try{localStorage.removeItem(CK);localStorage.removeItem('wa-recent')}catch{}delete b.dataset.sure;b.textContent='מחיקת כל ההיסטוריה';drawHist();
+});
+$('histList').addEventListener('click',e=>{
+  const list=getCache(),g=e.target.closest('[data-i]'),dl=e.target.closest('[data-del]');
+  if(dl){list.splice(+dl.dataset.del,1);putCache(list);if(!list.length)try{localStorage.removeItem(CK)}catch{};drawHist();return}
+  if(g){const x=list[+g.dataset.i];if(!x)return;setMenu(false);$('addr').value=x.a;$('chain').value=x.key;status('');show(x.a,x.key,x.d,x.at);scrollTo(0,0)}
+});
+
 const loadLib=()=>lib||(lib=new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';s.onload=ok;s.onerror=()=>{lib=null;no(new Error('load'))};document.head.appendChild(s)}));
+function wordify(root){
+  const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),nodes=[];
+  while(w.nextNode())nodes.push(w.currentNode);
+  for(const n of nodes){
+    if(!n.nodeValue.trim())continue;
+    const f=document.createDocumentFragment();
+    for(const p of n.nodeValue.split(/(\s+)/)){
+      if(!p)continue;
+      if(!p.trim())f.appendChild(document.createTextNode(' '));
+      else{const s=document.createElement('span');s.style.display='inline-block';s.textContent=p;f.appendChild(s)}
+    }
+    n.replaceWith(f);
+  }
+}
 async function exportPdf(btn){
   btn.disabled=true;btn.textContent='מכין PDF…';
+  let sheet=null,wrap=null;
   try{
     await loadLib();
-    document.body.classList.add('pdfmode');
+    sheet=$('out').cloneNode(true);sheet.removeAttribute('id');sheet.className='pdfsheet';
+    sheet.querySelectorAll('#pdf,.nopdf').forEach(x=>x.remove());
+    wordify(sheet);wrap=document.createElement('div');wrap.className='pdfwrap';wrap.appendChild(sheet);document.body.appendChild(wrap);
     await html2pdf().set({margin:8,filename:`wallet-${cur.slice(0,8)}-${new Date().toISOString().slice(0,10)}.pdf`,
-      image:{type:'jpeg',quality:0.95},html2canvas:{scale:2,backgroundColor:'#ffffff',useCORS:true},
-      jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:['css'],avoid:['.card','.tag','tr','.learn','.row']}}).from($('out')).save();
+      image:{type:'jpeg',quality:0.95},html2canvas:{scale:2,backgroundColor:'#ffffff',useCORS:true,windowWidth:900},
+      jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:['css'],avoid:['.card','.tag','tr','.learn','.row']}}).from(sheet).save();
   }catch(e){
-    document.body.classList.remove('pdfmode');
     try{window.print()}catch{status('לא הצלחתי ליצור PDF. נסה לפתוח את הדף בכרום רגיל.')}
-  }finally{document.body.classList.remove('pdfmode');btn.disabled=false;btn.textContent='ייצוא ל-PDF'}
+  }finally{wrap?.remove();btn.disabled=false;btn.textContent='ייצוא ל-PDF'}
 }
-document.addEventListener('click',e=>{if(e.target.id==='pdf')exportPdf(e.target)});
-document.addEventListener('click',e=>{const b=e.target.closest('button[data-a]');if(!b)return;$('addr').value=b.dataset.a;$('chain').value=b.dataset.c;run()});
-drawRecent();
-status('');
+document.addEventListener('click',e=>{
+  if(e.target.id==='pdf')exportPdf(e.target);
+  if(e.target.id==='refresh'){$('addr').value=cur;$('chain').value=curKey;run()}
+  const b=e.target.closest('button[data-a]');if(b){$('addr').value=b.dataset.a;$('chain').value=b.dataset.c;run()}
+});
+
+// migrate old recent list is not needed: it held no data
+drawHist();
+const last=getCache()[0];
+if(last){$('addr').value=last.a;$('chain').value=last.key;status('');show(last.a,last.key,last.d,last.at)}else status('');
 addEventListener('error',e=>status('שגיאה: '+e.message));
 addEventListener('unhandledrejection',e=>status('שגיאה: '+(e.reason?.message||e.reason)));
 }
