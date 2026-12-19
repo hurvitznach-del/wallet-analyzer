@@ -83,6 +83,8 @@ body.menu #drawer{transform:none}body.menu #scrim{display:block}
 
 <style>
 #status{padding:20px 0;color:var(--mut)}
+#stopBtn{margin-top:16px}
+.pbar{height:8px;background:#120a16;border-radius:4px;margin-top:10px;overflow:hidden}.pbar span{display:block;height:100%;background:var(--rose)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
 .k{font-size:13px;color:var(--mut)}
@@ -124,6 +126,7 @@ footer{padding:30px 0 50px;font-size:13px;color:var(--mut)}
 @media print{.saved,nav.top,#drawer,#scrim{display:none!important}}
 </style>
 <main class="wrap">
+<button id="stopBtn" class="ghost" type="button" hidden>עצור והצג את מה שנטען</button>
 <div id="status">⚠️ הקוד של האפליקציה לא רץ בחלון הזה. פתח את הקובץ בדפדפן רגיל (כרום) או דרך קישור GitHub Pages.</div>
 <div id="out"></div>
 </main>
@@ -152,7 +155,14 @@ async function j(url){
   }
   throw new Error('יותר מדי בקשות, נסה שוב בעוד דקה');
 }
-const status=t=>$('status').textContent=t;
+const status=t=>{$('status').textContent=t;$('stopBtn').hidden=true};
+let stopReq=false,fullMode=false;const MAXTX=10000;
+const prog=(label,n,total)=>{
+  const st=$('status');st.textContent='';
+  st.append(`${label}… ${n.toLocaleString('en-US')}${total?' מתוך '+total.toLocaleString('en-US'):''}`);
+  if(total){const b=document.createElement('div');b.className='pbar';b.innerHTML=`<span style="width:${Math.min(100,n/total*100)}%"></span>`;st.append(b)}
+  $('stopBtn').hidden=!fullMode;
+};
 
 function detect(a,sel){
   if(sel!=='auto')return sel;
@@ -161,7 +171,7 @@ function detect(a,sel){
   return null;
 }
 
-async function loadEVM(a,key){
+async function loadEVM(a,key,full){
   const [host,sym,name]=HOSTS[key];const B=`https://${host}/api/v2`;const al=a.toLowerCase();
   status('טוען פרטי ארנק…');
   const V1=`https://${host}/api?module=account&address=${a}`;
@@ -176,8 +186,10 @@ async function loadEVM(a,key){
   let price=parseFloat(info.exchange_rate)||null;
   if(!price){const s=await j(`${B}/stats`).catch(()=>null);price=parseFloat(s?.coin_price)||null}
   const txs=[];let p=null,partial=false;
-  for(let i=0;i<5;i++){
-    status(`טוען עסקאות… (${txs.length})`);
+  const totTx=+counters?.transactions_count||0;
+  for(let i=0;i<(full?200:5)&&!stopReq;i++){
+    prog('טוען עסקאות',txs.length,full?Math.min(totTx,MAXTX):0);
+    if(full&&i)await sleep(150);
     const q=p?'?'+new URLSearchParams(p):'';
     let r;
     try{r=await j(`${B}/addresses/${a}/transactions${q}`)}catch(e){partial=true;break}
@@ -205,8 +217,9 @@ async function loadEVM(a,key){
     if(!txs.length)throw new Error('השרת של סייר הבלוקים לא מצליח לטעון את העסקאות של הכתובת הזו כרגע. כתובות עם כמות עסקאות עצומה (בוטים, בורסות) נכשלות לפעמים, נסה שוב בעוד כמה דקות');
   }
   const tt=[];p=null;
-  for(let i=0;i<(partial?1:3);i++){
-    status(`טוען העברות טוקנים… (${tt.length})`);
+  const totTT=+counters?.token_transfers_count||0;
+  for(let i=0;i<(partial?1:full?100:3)&&!stopReq;i++){
+    prog('טוען העברות טוקנים',tt.length,full?Math.min(totTT,5000):0);
     const q=p?'?'+new URLSearchParams(p):'';
     const r=await j(`${B}/addresses/${a}/token-transfers${q}`).catch(()=>null);if(!r)break;
     for(const t of r.items||[]){
@@ -226,10 +239,10 @@ async function loadEVM(a,key){
   hold.sort((a,b)=>b.usd-a.usd);
   const bal=(parseFloat(info.coin_balance)||0)/1e18;
   return {chainName:name,sym,price,bal,isContract:info.is_contract,ens:info.ens_domain_name,label:info.name,
-    totalTx:+counters?.transactions_count||null,totalTT:+counters?.token_transfers_count||null,txs,tt,hold,unpriced,partial};
+    totalTx:+counters?.transactions_count||null,totalTT:+counters?.token_transfers_count||null,txs,tt,hold,unpriced,partial,full:!!full,stopped:stopReq};
 }
 
-async function loadBTC(a){
+async function loadBTC(a,full){
   const B='https://mempool.space/api';
   status('טוען פרטי ארנק…');
   const info=await j(`${B}/address/${a}`);
@@ -238,9 +251,10 @@ async function loadBTC(a){
   const cs=info.chain_stats,ms=info.mempool_stats;
   const bal=(cs.funded_txo_sum-cs.spent_txo_sum+ms.funded_txo_sum-ms.spent_txo_sum)/1e8;
   const raw=[];let r=await j(`${B}/address/${a}/txs`)||[];raw.push(...r);
-  for(let i=0;i<4&&r.length>=25;i++){
+  const totTx=cs.tx_count+ms.tx_count;
+  for(let i=0;i<(full?400:4)&&r.length>=25&&!stopReq;i++){
     const last=[...raw].reverse().find(t=>t.status?.confirmed);if(!last)break;
-    status(`טוען עסקאות… (${raw.length})`);
+    prog('טוען עסקאות',raw.length,full?Math.min(totTx,MAXTX):0);
     r=await j(`${B}/address/${a}/txs/chain/${last.txid}`)||[];raw.push(...r);
   }
   const txs=raw.map(t=>{
@@ -252,7 +266,7 @@ async function loadBTC(a){
     const m=t.vin.length>=5&&t.vout.length<=2?'איחוד (consolidation)':t.vout.length>=10?'תשלום מרובה נמענים':dir==='out'?'שליחה':'קבלה';
     return {hash:t.txid,time:t.status?.block_time?t.status.block_time*1000:Date.now(),dir,value:Math.abs(net)/1e8,fee:sent>0?t.fee/1e8:0,cp:cp||'',cpName:'',method:m,failed:false};
   });
-  return {chainName:'Bitcoin',sym:'BTC',price:pr?.USD||null,bal,totalTx:cs.tx_count+ms.tx_count,txs,tt:[],hold:[],unpriced:0};
+  return {chainName:'Bitcoin',sym:'BTC',price:pr?.USD||null,bal,totalTx:totTx,txs,tt:[],hold:[],unpriced:0,full:!!full,stopped:stopReq,totalIn:cs.funded_txo_sum/1e8,totalOut:cs.spent_txo_sum/1e8};
 }
 
 const group=(arr,keyFn)=>{const m=new Map();for(const x of arr){const k=keyFn(x);if(k==null)continue;const g=m.get(k)||[];g.push(x);m.set(k,g)}return [...m.entries()]};
@@ -303,7 +317,10 @@ function listRows(items,valFn,labelFn){
 
 function render(d,A,a){
   const sym=d.sym,P=d.price;
-  const sample=(d.totalTx&&d.totalTx>A.n?`הניתוח מבוסס על ${A.n} העסקאות האחרונות מתוך ${fmt(d.totalTx)}.`:`נותחו כל ${A.n} העסקאות.`)+(d.partial?' השרת היה עמוס, אז חלק מהנתונים חלקיים.':'');
+  const SMP=d.full&&!d.stopped&&!d.partial?'(כל ההיסטוריה)':'(במדגם)';
+  const sample=d.full&&!d.stopped&&!d.partial?(d.totalTx>A.n?`ניתוח מלא של ${A.n.toLocaleString('en-US')} העסקאות האחרונות (המגבלה היא ${MAXTX.toLocaleString('en-US')}) מתוך ${fmt(d.totalTx)}.`:`ניתוח מלא: נותחו כל ${A.n.toLocaleString('en-US')} העסקאות.`)
+    :d.stopped?`הניתוח המלא נעצר אחרי ${A.n.toLocaleString('en-US')} עסקאות מתוך ${fmt(d.totalTx)}.`
+    :(d.totalTx&&d.totalTx>A.n?`הניתוח מבוסס על ${A.n} העסקאות האחרונות מתוך ${fmt(d.totalTx)}.`:`נותחו כל ${A.n} העסקאות.`)+(d.partial?' השרת היה עמוס, אז חלק מהנתונים חלקיים.':'');
   const mmax=Math.max(1,...A.months.map(m=>m.in+m.out)),hmax=Math.max(1,...A.hours);
   const holdUsd=d.hold.reduce((s,h)=>s+h.usd,0);
   const cpLabel=c=>`${c.name?esc(c.name)+' · ':''}<a class="mono" href="${esc(d.addrUrl(c.addr))}" target="_blank" rel="noopener">${esc(short(c.addr))}</a>${c.contract&&!c.name?' <span class="note">(חוזה)</span>':''}`;
@@ -318,9 +335,10 @@ function render(d,A,a){
   <div class="grid">
     <div class="card"><div class="k">יתרה</div><div class="v">${fmt(d.bal)} <small>${esc(sym)}</small></div><div class="note">${usd(P?d.bal*P:null)}</div></div>
     ${d.hold.length?`<div class="card"><div class="k">שווי טוקנים</div><div class="v">${usd(holdUsd)}</div><div class="note">${d.hold.length} טוקנים עם מחיר${d.unpriced?' · '+d.unpriced+' בלי מחיר':''}</div></div>`:''}
-    <div class="card"><div class="k">עסקאות</div><div class="v">${fmt(d.totalTx||A.n)}</div><div class="note">${A.ins.length} נכנסות · ${A.outs.length} יוצאות (במדגם)</div></div>
+    <div class="card"><div class="k">עסקאות</div><div class="v">${fmt(d.totalTx||A.n)}</div><div class="note">${A.ins.length} נכנסות · ${A.outs.length} יוצאות ${SMP}</div></div>
     <div class="card"><div class="k">פעילות</div><div class="v">${A.first?Math.round(A.ageDays):'—'} <small>ימים</small></div><div class="note">${A.first?dt(A.first)+' עד '+dt(A.last):'אין פעילות'}</div></div>
-    <div class="card"><div class="k">זרם כספים (במדגם)</div><div class="v"><span class="in">+${fmt(A.inVol,3)}</span> <span class="out">−${fmt(A.outVol,3)}</span></div><div class="note">${esc(sym)} · עמלות ששולמו: ${fmt(A.fees,5)}</div></div>
+    <div class="card"><div class="k">זרם כספים ${SMP}</div><div class="v"><span class="in">+${fmt(A.inVol,3)}</span> <span class="out">−${fmt(A.outVol,3)}</span></div><div class="note">${esc(sym)} · עמלות ששולמו: ${fmt(A.fees,5)}</div></div>
+    ${d.totalIn!=null?`<div class="card"><div class="k">סך הכול לאורך כל ההיסטוריה</div><div class="v"><span class="in">+${fmt(d.totalIn,3)}</span> <span class="out">−${fmt(d.totalOut,3)}</span></div><div class="note">${esc(sym)} · ${usd(P?d.totalIn*P:null)} התקבלו בסך הכול, לפי מחיר היום</div></div>`:''}
     <div class="card"><div class="k">קצב</div><div class="v">${A.activeDays?fmt(A.n/A.activeDays):'—'} <small>ביום פעיל</small></div><div class="note">שיא: ${A.maxDay} ביום · ${A.failed} נכשלו</div></div>
   </div>
 
@@ -357,11 +375,11 @@ function getCache(){try{return JSON.parse(localStorage.getItem(CK)||'[]')}catch{
 function putCache(list){for(let n=list.length;n>0;n--){try{localStorage.setItem(CK,JSON.stringify(list.slice(0,n)));return}catch{}}}
 function saveReport(a,key,d){const list=getCache().filter(x=>!(x.a===a&&x.key===key));list.unshift({a,key,at:Date.now(),d});putCache(list.slice(0,10));drawHist()}
 const when=t=>new Date(t).toLocaleString('he-IL',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
-let cur='',curKey='',lib=null;
+let cur='',curKey='',curFull=false,lib=null;
 function show(a,key,d,at){
-  Object.assign(d,urls(key));cur=a;curKey=key;
+  Object.assign(d,urls(key));cur=a;curKey=key;curFull=!!d.full;
   render(d,analyze(d,a),a);
-  $('out').insertAdjacentHTML('afterbegin',`<div class="saved nopdf"><span>הנתונים נטענו ב-${esc(when(at))}</span><button class="ghost" id="refresh" type="button">רענן נתונים</button></div>`);
+  $('out').insertAdjacentHTML('afterbegin',`<div class="saved nopdf"><span>הנתונים נטענו ב-${esc(when(at))}</span><span>${!d.full&&d.totalTx>d.txs.length?'<button id="fullBtn" type="button">ניתוח מלא</button> ':''}<button class="ghost" id="refresh" type="button">רענן נתונים</button></span></div>`);
 }
 function drawHist(){
   const list=getCache();
@@ -369,17 +387,18 @@ function drawHist(){
 }
 $('examples').innerHTML='לנסות: '+EXAMPLES.map(([n,a,c])=>`<button class="ghost" data-a="${a}" data-c="${c}" type="button">${n}</button>`).join('');
 
-async function run(){
+async function run(full){
+  stopReq=false;fullMode=!!full;$('stopBtn').textContent='עצור והצג את מה שנטען';
   const a=$('addr').value.trim(),key=detect(a,$('chain').value);
   $('out').innerHTML='';status('מתחיל…');
   if(!a){status('הדבק כתובת ארנק ולחץ "נתח".');return}
   if(!key){status('הכתובת לא נראית כמו כתובת אתריום (0x…) או ביטקוין (bc1… / 1… / 3…).');return}
   if(key==='btc'&&a.startsWith('0x')||key!=='btc'&&!a.startsWith('0x')){status('הכתובת לא מתאימה לרשת שנבחרה.');return}
   try{
-    const d=key==='btc'?await loadBTC(a):await loadEVM(a,key);
+    const d=key==='btc'?await loadBTC(a,full):await loadEVM(a,key,full);fullMode=false;
     if(d.empty){status(`לכתובת הזו אין פעילות ב-${d.chainName}. אם זה ארנק EVM, נסה לבחור רשת אחרת (Base, Arbitrum…).`);return}
     status('');saveReport(a,key,d);show(a,key,d,Date.now());
-  }catch(e){status('שגיאה בטעינה: '+e.message+'. בדוק את החיבור לאינטרנט ונסה שוב.')}
+  }catch(e){fullMode=false;status('שגיאה בטעינה: '+e.message+'. בדוק את החיבור לאינטרנט ונסה שוב.')}
 }
 $('f').addEventListener('submit',e=>{e.preventDefault();run()});
 
@@ -431,7 +450,9 @@ async function exportPdf(btn){
 }
 document.addEventListener('click',e=>{
   if(e.target.id==='pdf')exportPdf(e.target);
-  if(e.target.id==='refresh'){$('addr').value=cur;$('chain').value=curKey;run()}
+  if(e.target.id==='refresh'){$('addr').value=cur;$('chain').value=curKey;run(curFull)}
+  if(e.target.id==='fullBtn'){$('addr').value=cur;$('chain').value=curKey;scrollTo(0,0);run(true)}
+  if(e.target.id==='stopBtn'){stopReq=true;e.target.textContent='עוצר…'}
   const b=e.target.closest('button[data-a]');if(b){$('addr').value=b.dataset.a;$('chain').value=b.dataset.c;run()}
 });
 
