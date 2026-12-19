@@ -112,7 +112,7 @@ async function j(url){
     let r;
     try{r=await fetch(url,{signal:AbortSignal.timeout?AbortSignal.timeout(25000):undefined})}
     catch(e){throw new Error(e.name==='TimeoutError'?'השרת לא ענה בזמן':'הדפדפן חסם את הגישה לאינטרנט (קורה כשפותחים את הקובץ בתוך תצוגה מקדימה, ולא בכרום)')}
-    if(r.status===429){await sleep(1200*(i+1));continue}
+    if(r.status===429||r.status>=500){if(i<2){await sleep(1500*(i+1));continue}throw new Error('השרת של סייר הבלוקים נכשל (HTTP '+r.status+')')}
     if(r.status===404)return null;
     if(!r.ok)throw new Error('HTTP '+r.status);
     return r.json();
@@ -131,15 +131,24 @@ function detect(a,sel){
 async function loadEVM(a,key){
   const [host,sym,name]=HOSTS[key];const B=`https://${host}/api/v2`;const al=a.toLowerCase();
   status('טוען פרטי ארנק…');
-  const info=await j(`${B}/addresses/${a}`);
+  const V1=`https://${host}/api?module=account&address=${a}`;
+  let info=null,infoFailed=false;
+  try{info=await j(`${B}/addresses/${a}`)}catch(e){infoFailed=true}
+  if(infoFailed){
+    const b=await j(`${V1}&action=balance`).catch(()=>null);
+    info={coin_balance:b?.result||'0'};
+  }
   if(!info)return {empty:true,chainName:name};
-  const counters=await j(`${B}/addresses/${a}/counters`).catch(()=>null);
-  const price=parseFloat(info.exchange_rate)||null;
-  const txs=[];let p=null;
+  const counters=infoFailed?null:await j(`${B}/addresses/${a}/counters`).catch(()=>null);
+  let price=parseFloat(info.exchange_rate)||null;
+  if(!price){const s=await j(`${B}/stats`).catch(()=>null);price=parseFloat(s?.coin_price)||null}
+  const txs=[];let p=null,partial=false;
   for(let i=0;i<5;i++){
     status(`טוען עסקאות… (${txs.length})`);
     const q=p?'?'+new URLSearchParams(p):'';
-    const r=await j(`${B}/addresses/${a}/transactions${q}`);if(!r)break;
+    let r;
+    try{r=await j(`${B}/addresses/${a}/transactions${q}`)}catch(e){partial=true;break}
+    if(!r)break;
     for(const t of r.items||[]){
       const from=t.from?.hash?.toLowerCase(),to=(t.to?.hash||t.created_contract?.hash||'').toLowerCase();
       const dir=from===al?(to===al?'self':'out'):'in';
@@ -150,8 +159,20 @@ async function loadEVM(a,key){
     }
     p=r.next_page_params;if(!p)break;
   }
+  if(!txs.length&&partial){
+    status('השרת הראשי עמוס, עובר למקור גיבוי…');
+    const r=await j(`${V1}&action=txlist&sort=desc&page=1&offset=300`).catch(()=>null);
+    for(const t of Array.isArray(r?.result)?r.result:[]){
+      const from=t.from?.toLowerCase(),to=(t.to||t.contractAddress||'').toLowerCase();
+      const dir=from===al?(to===al?'self':'out'):'in',v=(parseFloat(t.value)||0)/1e18;
+      const fn=(t.functionName||'').split('(')[0];
+      txs.push({hash:t.hash,time:+t.timeStamp*1000,dir,value:v,fee:dir!=='in'?(parseFloat(t.gasUsed)||0)*(parseFloat(t.gasPrice)||0)/1e18:0,
+        cp:dir==='out'?to:from,cpName:'',cpContract:false,method:fn||(t.methodId&&t.methodId!=='0x'?t.methodId:v>0?'transfer':'—'),failed:t.isError==='1'});
+    }
+    if(!txs.length)throw new Error('השרת של סייר הבלוקים לא מצליח לטעון את העסקאות של הכתובת הזו כרגע. כתובות עם כמות עסקאות עצומה (בוטים, בורסות) נכשלות לפעמים, נסה שוב בעוד כמה דקות');
+  }
   const tt=[];p=null;
-  for(let i=0;i<3;i++){
+  for(let i=0;i<(partial?1:3);i++){
     status(`טוען העברות טוקנים… (${tt.length})`);
     const q=p?'?'+new URLSearchParams(p):'';
     const r=await j(`${B}/addresses/${a}/token-transfers${q}`).catch(()=>null);if(!r)break;
@@ -172,7 +193,7 @@ async function loadEVM(a,key){
   hold.sort((a,b)=>b.usd-a.usd);
   const bal=(parseFloat(info.coin_balance)||0)/1e18;
   return {chainName:name,sym,price,bal,isContract:info.is_contract,ens:info.ens_domain_name,label:info.name,
-    totalTx:+counters?.transactions_count||null,totalTT:+counters?.token_transfers_count||null,txs,tt,hold,unpriced,
+    totalTx:+counters?.transactions_count||null,totalTT:+counters?.token_transfers_count||null,txs,tt,hold,unpriced,partial,
     txUrl:h=>`https://${host}/tx/${h}`,addrUrl:x=>`https://${host}/address/${x}`};
 }
 
@@ -251,7 +272,7 @@ function listRows(items,valFn,labelFn){
 
 function render(d,A,a){
   const sym=d.sym,P=d.price;
-  const sample=d.totalTx&&d.totalTx>A.n?`הניתוח מבוסס על ${A.n} העסקאות האחרונות מתוך ${fmt(d.totalTx)}.`:`נותחו כל ${A.n} העסקאות.`;
+  const sample=(d.totalTx&&d.totalTx>A.n?`הניתוח מבוסס על ${A.n} העסקאות האחרונות מתוך ${fmt(d.totalTx)}.`:`נותחו כל ${A.n} העסקאות.`)+(d.partial?' השרת היה עמוס, אז חלק מהנתונים חלקיים.':'');
   const mmax=Math.max(1,...A.months.map(m=>m.in+m.out)),hmax=Math.max(1,...A.hours);
   const holdUsd=d.hold.reduce((s,h)=>s+h.usd,0);
   const cpLabel=c=>`${c.name?esc(c.name)+' · ':''}<a class="mono" href="${esc(d.addrUrl(c.addr))}" target="_blank" rel="noopener">${esc(short(c.addr))}</a>${c.contract&&!c.name?' <span class="note">(חוזה)</span>':''}`;
