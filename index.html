@@ -75,6 +75,7 @@ body.menu #drawer{transform:none}body.menu #scrim{display:block}
 <option value="btc">Bitcoin</option>
 </select>
 <button type="submit">נתח</button>
+<button type="button" class="ghost" id="fullForm">ניתוח מלא</button>
 </form>
 <div class="chips" id="examples"></div>
 <p class="warn">לעולם אל תזין כאן (ובשום אתר אחר) מילות שחזור (seed phrase) או מפתח פרטי. לניתוח צריך רק את הכתובת הציבורית.</p>
@@ -379,7 +380,7 @@ let cur='',curKey='',curFull=false,lib=null;
 function show(a,key,d,at){
   Object.assign(d,urls(key));cur=a;curKey=key;curFull=!!d.full;
   render(d,analyze(d,a),a);
-  $('out').insertAdjacentHTML('afterbegin',`<div class="saved nopdf"><span>הנתונים נטענו ב-${esc(when(at))}</span><span>${!d.full&&d.totalTx>d.txs.length?'<button id="fullBtn" type="button">ניתוח מלא</button> ':''}<button class="ghost" id="refresh" type="button">רענן נתונים</button></span></div>`);
+  $('out').insertAdjacentHTML('afterbegin',`<div class="saved nopdf"><span>הנתונים נטענו ב-${esc(when(at))}</span><span>${!d.full&&!(d.totalTx&&d.totalTx<=d.txs.length)?'<button id="fullBtn" type="button">ניתוח מלא</button> ':''}<button class="ghost" id="refresh" type="button">רענן נתונים</button></span></div>`);
 }
 function drawHist(){
   const list=getCache();
@@ -451,6 +452,7 @@ async function exportPdf(btn){
 document.addEventListener('click',e=>{
   if(e.target.id==='pdf')exportPdf(e.target);
   if(e.target.id==='refresh'){$('addr').value=cur;$('chain').value=curKey;run(curFull)}
+  if(e.target.id==='fullForm')run(true);
   if(e.target.id==='fullBtn'){$('addr').value=cur;$('chain').value=curKey;scrollTo(0,0);run(true)}
   if(e.target.id==='stopBtn'){stopReq=true;e.target.textContent='עוצר…'}
   const b=e.target.closest('button[data-a]');if(b){$('addr').value=b.dataset.a;$('chain').value=b.dataset.c;run()}
