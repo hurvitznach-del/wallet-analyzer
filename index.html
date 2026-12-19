@@ -115,7 +115,7 @@ th{color:var(--mut);font-weight:400}
 footer{padding:30px 0 50px;font-size:13px;color:var(--mut)}
 .pdfhead{display:none}
 @media print{header,footer,#pdf,#status,.nopdf{display:none}body{--bg:#fff;--card:#fff;--line:#ddd;--ink:#000;--mut:#444}.pdfhead{display:block}.card,.tag,tr{break-inside:avoid}}
-.pdfsheet{direction:rtl;text-align:right;--bg:#fff;--card:#fff;--line:#ddd;--ink:#1a0f1f;--mut:#555;--rose:#c2185b;--in:#0a8a5a;--out:#c2185b;--dusk:#6b5a85;width:820px;background:#fff;color:var(--ink);padding:10px}
+.pdfsheet{direction:rtl;text-align:right;--bg:#fff;--card:#fff;--line:#ddd;--ink:#1a0f1f;--mut:#555;--rose:#c2185b;--in:#0a8a5a;--out:#c2185b;--dusk:#6b5a85;width:700px;background:#fff;color:var(--ink);padding:10px}
 .pdfwrap{position:fixed;top:0;left:-10000px}
 .pdfsheet .pdfhead{display:block;font-size:18px;margin-bottom:10px;padding-bottom:8px;border-bottom:2px solid #c2185b}
 .pdfsheet .tag{background:#f8f0f6}.pdfsheet .learn{background:#fff5f8}.pdfsheet .row .bar{background:#eee}
@@ -423,7 +423,7 @@ async function exportPdf(btn){
     sheet.querySelectorAll('#pdf,.nopdf').forEach(x=>x.remove());
     wordify(sheet);sheet.dir='rtl';document.documentElement.dir='ltr';wrap=document.createElement('div');wrap.className='pdfwrap';wrap.appendChild(sheet);document.body.appendChild(wrap);
     await html2pdf().set({margin:8,filename:`wallet-${cur.slice(0,8)}-${new Date().toISOString().slice(0,10)}.pdf`,
-      image:{type:'jpeg',quality:0.95},html2canvas:{scale:2,backgroundColor:'#ffffff',useCORS:true,scrollX:0,scrollY:0,windowWidth:840,width:820},
+      image:{type:'jpeg',quality:0.95},html2canvas:{scale:2,backgroundColor:'#ffffff',useCORS:true,scrollX:0,scrollY:0,windowWidth:760},
       jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:['css'],avoid:['.card','.tag','tr','.learn','.row']}}).from(sheet).save();
   }catch(e){
     try{window.print()}catch{status('לא הצלחתי ליצור PDF. נסה לפתוח את הדף בכרום רגיל.')}
