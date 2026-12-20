@@ -64,7 +64,7 @@ body.menu #drawer{transform:none}body.menu #scrim{display:block}
 <h1>מה הארנק הזה עושה?</h1>
 <p class="sub">מדביקים כתובת ציבורית של ארנק ומקבלים ניתוח של הפעילות שלו: עם מי הוא עובד, באילו טוקנים הוא סוחר, באילו שעות הוא פעיל ואיזה סוג של משתמש הוא כנראה. קריאה בלבד, בלי לחבר ארנק.</p>
 <form id="f">
-<input id="addr" placeholder="0x… או bc1… / 1… / 3…" autocomplete="off" spellcheck="false" aria-label="כתובת ארנק">
+<input id="addr" placeholder="0x… / bc1… / T…" autocomplete="off" spellcheck="false" aria-label="כתובת ארנק">
 <select id="chain" aria-label="רשת">
 <option value="auto">זיהוי אוטומטי</option>
 <option value="eth">Ethereum</option>
@@ -73,6 +73,7 @@ body.menu #drawer{transform:none}body.menu #scrim{display:block}
 <option value="optimism">Optimism</option>
 <option value="polygon">Polygon</option>
 <option value="btc">Bitcoin</option>
+<option value="tron">TRON (USDT TRC-20)</option>
 </select>
 <button type="submit">נתח</button>
 <button type="button" class="ghost" id="fullForm">ניתוח מלא</button>
@@ -169,7 +170,111 @@ function detect(a,sel){
   if(sel!=='auto')return sel;
   if(/^0x[0-9a-fA-F]{40}$/.test(a))return 'eth';
   if(/^(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,62}$/.test(a))return 'btc';
+  if(TRON_RE.test(a))return 'tron';
   return null;
+}
+
+/* ---------- TRON ---------- */
+const TRON_RE=/^T[1-9A-HJ-NP-Za-km-z]{33}$/;
+const B58='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+const sha=async u=>new Uint8Array(await crypto.subtle.digest('SHA-256',u));
+async function tronValid(a){
+  if(!TRON_RE.test(a))return false;
+  let n=0n;for(const c of a)n=n*58n+BigInt(B58.indexOf(c));
+  const b=new Uint8Array(25);for(let i=24;i>=0;i--){b[i]=Number(n&255n);n>>=8n}
+  if(n>0n||b[0]!==0x41)return false;
+  const h=await sha(await sha(b.slice(0,21)));
+  return h[0]===b[21]&&h[1]===b[22]&&h[2]===b[23]&&h[3]===b[24];
+}
+const b58memo=new Map();
+async function hexToTron(hex){
+  if(!hex)return '';if(hex.startsWith('T'))return hex;
+  hex=hex.toLowerCase();if(hex.length===40)hex='41'+hex;
+  if(b58memo.has(hex))return b58memo.get(hex);
+  const p=new Uint8Array(hex.match(/../g).map(x=>parseInt(x,16)));
+  const h=await sha(await sha(p));const b=new Uint8Array(25);b.set(p);b.set(h.slice(0,4),21);
+  let n=0n;for(const x of b)n=n*256n+BigInt(x);
+  let s='';while(n>0n){s=B58[Number(n%58n)]+s;n/=58n}
+  for(const x of b){if(x)break;s='1'+s}
+  b58memo.set(hex,s);return s;
+}
+const TRON_TOK={TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t:['USDT',6,1],TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8:['USDC',6,1]};
+const SEL={a9059cbb:'transfer','095ea7b3':'approve','23b872dd':'transferFrom','7ff36ab5':'swapExactETHForTokens','18cbafe5':'swapExactTokensForETH','38ed1739':'swapExactTokensForTokens',fb3bdb41:'swapETHForExactTokens','8803dbee':'swapTokensForExactTokens',d0e30db0:'deposit','2e1a7d4d':'withdraw','5ae401dc':'multicall',ac9650d8:'multicall'};
+const TTYPE={TransferContract:'transfer',TransferAssetContract:'transfer (TRC-10)',FreezeBalanceV2Contract:'stake (freeze)',FreezeBalanceContract:'stake (freeze)',UnfreezeBalanceV2Contract:'unstake',UnfreezeBalanceContract:'unstake',WithdrawExpireUnfreezeContract:'withdraw unstaked',DelegateResourceContract:'delegate energy',UnDelegateResourceContract:'undelegate energy',VoteWitnessContract:'vote',WithdrawBalanceContract:'claim rewards',AccountPermissionUpdateContract:'permission update',AccountCreateContract:'create account',CreateSmartContract:'deploy contract'};
+
+async function loadTRON(a,full){
+  const G='https://api.trongrid.io/v1/accounts/'+a;
+  status('טוען פרטי ארנק…');
+  const [acc,scan,cg]=await Promise.all([
+    j(G).catch(e=>{throw e}),
+    j('https://apilist.tronscanapi.com/api/accountv2?address='+a).catch(()=>null),
+    j('https://api.coingecko.com/api/v3/simple/price?ids=tron&vs_currencies=usd').catch(()=>null)]);
+  const info=acc?.data?.[0]||null;
+  const price=cg?.tron?.usd||null;
+  const totTx=+scan?.totalTransactionCount||0;
+  // native transactions (includes contract calls the wallet itself sent)
+  const nat=[];let fp=null;
+  for(let i=0;i<(full?50:3)&&!stopReq;i++){
+    prog('טוען עסקאות',nat.length,full?Math.min(totTx,MAXTX):0);
+    if(i)await sleep(full?250:120);
+    const r=await j(`${G}/transactions?limit=200${fp?'&fingerprint='+encodeURIComponent(fp):''}`).catch(()=>null);
+    if(!r)break;nat.push(...(r.data||[]));fp=r.meta?.fingerprint;if(!fp)break;
+  }
+  // TRC-20 transfers (incoming and outgoing)
+  const raw20=[];fp=null;
+  for(let i=0;i<(full?50:3)&&!stopReq;i++){
+    prog('טוען העברות טוקנים',raw20.length,0);
+    if(i)await sleep(full?250:120);
+    const r=await j(`${G}/transactions/trc20?limit=200${fp?'&fingerprint='+encodeURIComponent(fp):''}`).catch(()=>null);
+    if(!r)break;raw20.push(...(r.data||[]));fp=r.meta?.fingerprint;if(!fp)break;
+  }
+  if(!info&&!nat.length&&!raw20.length)return {empty:true,chainName:'TRON'};
+  status('מעבד נתונים…');
+  const tt=[],txs=[],seen=new Map(),fees=new Map();let permChange=0;
+  for(const t of nat){
+    const c=t.raw_data?.contract?.[0],v=c?.parameter?.value||{};
+    const fee=(t.ret?.[0]?.fee||0)/1e6;fees.set(t.txID,fee);
+    if(c?.type==='AccountPermissionUpdateContract')permChange++;
+  }
+  const tokFlow={};
+  for(const t of raw20){
+    const sym=t.token_info?.symbol||'?',dec=+(t.token_info?.decimals??6),amt=(parseFloat(t.value)||0)/10**dec;
+    const dir=t.to===a?(t.from===a?'self':'in'):'out';
+    tt.push({time:t.block_timestamp,dir,symbol:sym,type:'TRC-20',amount:amt});
+    const f=tokFlow[sym]||(tokFlow[sym]={in:0,out:0,n:0});f.n++;if(dir==='in')f.in+=amt;else if(dir==='out')f.out+=amt;
+    seen.set(t.transaction_id,1);
+    txs.push({hash:t.transaction_id,time:t.block_timestamp,dir,value:0,amt,tok:sym,fee:dir!=='in'?(fees.get(t.transaction_id)||0):0,
+      cp:dir==='out'?t.to:t.from,cpName:'',cpContract:false,method:t.type==='Approval'?'approve':'transfer '+sym,failed:false});
+  }
+  for(const t of nat){
+    if(seen.has(t.txID))continue;
+    const c=t.raw_data?.contract?.[0];if(!c)continue;const v=c.parameter?.value||{};
+    const owner=await hexToTron(v.owner_address);
+    const tgt=await hexToTron(v.to_address||v.receiver_address||v.contract_address||'');
+    const dir=owner===a?(tgt===a?'self':'out'):'in';
+    let method=TTYPE[c.type]||c.type?.replace(/Contract$/,'')||'—';
+    if(c.type==='TriggerSmartContract'){const s=(v.data||'').slice(0,8);method=SEL[s]||('call '+s)}
+    const val=c.type==='TransferContract'?(v.amount||0)/1e6:c.type==='TriggerSmartContract'?(v.call_value||0)/1e6:0;
+    txs.push({hash:t.txID,time:t.block_timestamp||t.raw_data?.timestamp,dir,value:val,fee:dir!=='in'?fees.get(t.txID)||0:0,
+      cp:dir==='out'?tgt:owner,cpName:'',cpContract:c.type==='TriggerSmartContract',method,failed:!!(t.ret?.[0]?.contractRet&&t.ret[0].contractRet!=='SUCCESS')});
+  }
+  // labels from Tronscan when available
+  const hold=[];let unpriced=0;
+  const wp=Array.isArray(scan?.withPriceTokens)?scan.withPriceTokens:null;
+  if(wp){for(const x of wp){
+    if(x.tokenAbbr==='trx'||x.tokenId==='_')continue;
+    const amt=parseFloat(x.balance)/10**(+x.tokenDecimal||0),pr=parseFloat(x.tokenPriceInUsd);
+    if(pr&&amt)hold.push({symbol:x.tokenAbbr,name:x.tokenName,amt,usd:amt*pr});else if(amt)unpriced++;
+  }}else{for(const o of info?.trc20||[])for(const [k,v] of Object.entries(o)){
+    const m=TRON_TOK[k];if(m){const amt=parseFloat(v)/10**m[1];if(amt)hold.push({symbol:m[0],name:m[0],amt,usd:amt*m[2]})}else if(+v)unpriced++;
+  }}
+  hold.sort((x,y)=>y.usd-x.usd);
+  const tag=scan?.addressTag||scan?.publicTag||'';
+  const red=scan?.redTag||scan?.feedbackRisk?(scan.redTag||'דווח כמסוכן'):'';
+  const flows=Object.entries(tokFlow).sort((x,y)=>y[1].n-x[1].n).slice(0,3).map(([s,f])=>({sym:s,...f}));
+  return {chainName:'TRON',sym:'TRX',price,bal:(info?.balance||0)/1e6,isContract:false,label:tag,risk:red,permChange,
+    activated:!!info,totalTx:totTx||null,txs,tt,hold,unpriced,flows,full:!!full,stopped:stopReq,
+    created:info?.create_time||null};
 }
 
 async function loadEVM(a,key,full){
@@ -294,6 +399,10 @@ function analyze(d,a){
   const peak=hours.indexOf(Math.max(...hours));
   const tags=[];const learn=[];
   if(d.isContract){tags.push(['זה חוזה חכם, לא ארנק של אדם','הכתובת היא קוד שרץ על הבלוקצ׳יין (פרוטוקול, ארנק מרובה חתימות או בוט). הפעילות שלו משקפת את מי שמשתמש בו, לא החלטות של אדם אחד.']);}
+  if(d.risk)tags.push(['⚠️ מסומן כמסוכן ב-Tronscan: '+d.risk,'סייר הבלוקים של TRON סימן את הכתובת הזו כקשורה להונאה או לפעילות חשודה. לא לשלוח אליה כסף.']);
+  if(d.permChange)tags.push(['שינה הרשאות ארנק ('+d.permChange+' פעמים)','ב-TRON אפשר להעביר את השליטה בארנק לכתובת אחרת (multi-sig). זו שיטת הונאה נפוצה: נותנים לך "ארנק עם כסף" שאתה לא באמת שולט בו, או גונבים ממך את השליטה. אם זה לא ארנק של בורסה או חברה, זה דגל אדום.']);
+  if(d.chainName==='TRON'&&d.activated===false)tags.push(['ארנק לא מופעל','הכתובת קיבלה טוקנים אבל אף פעם לא קיבלה TRX, אז היא עדיין לא "מופעלת" ברשת. זה טיפוסי לכתובות הפקדה חד-פעמיות.']);
+  if(d.flows?.[0]&&/^USD/.test(d.flows[0].sym)&&d.tt.length>n/2)tags.push(['ארנק של סטייבלקוין','רוב הפעילות היא העברות '+d.flows[0].sym+', כלומר דולר דיגיטלי ולא מסחר במטבעות. כך נראים ארנקי תשלומים, צ׳יינג׳ים ו-OTC. ב-TRON זה הכי נפוץ, כי העמלות נמוכות.']);
   if(d.ens)tags.push(['יש לו שם ENS: '+d.ens,'הבעלים רשם שם קריא לכתובת. זה סימן שהוא משתמש ותיק ולא מסתתר.']);
   if(ageDays&&ageDays<30&&(!d.totalTx||d.totalTx<=n))tags.push(['ארנק חדש','הפעילות הראשונה שנמצאה היא מלפני פחות מחודש. ארנקים חדשים שמקבלים הרבה כסף בבת אחת שייכים לפעמים ללווייתנים שפתחו כתובת נקייה, ולפעמים לרמאים.']);
   if(maxDay>=40||(medGap!=null&&medGap<90e3&&n>50))tags.push(['נראה כמו בוט','עד '+maxDay+' עסקאות ביום אחד, ועסקאות צפופות מאוד. אדם לא סוחר כך ידנית. העתקה של בוט כמעט אף פעם לא עובדת, כי הוא מנצל פערי זמן של שניות.']);
@@ -340,6 +449,7 @@ function render(d,A,a){
     <div class="card"><div class="k">פעילות</div><div class="v">${A.first?Math.round(A.ageDays):'—'} <small>ימים</small></div><div class="note">${A.first?dt(A.first)+' עד '+dt(A.last):'אין פעילות'}</div></div>
     <div class="card"><div class="k">זרם כספים ${SMP}</div><div class="v"><span class="in">+${fmt(A.inVol,3)}</span> <span class="out">−${fmt(A.outVol,3)}</span></div><div class="note">${esc(sym)} · עמלות ששולמו: ${fmt(A.fees,5)}</div></div>
     ${d.totalIn!=null?`<div class="card"><div class="k">סך הכול לאורך כל ההיסטוריה</div><div class="v"><span class="in">+${fmt(d.totalIn,3)}</span> <span class="out">−${fmt(d.totalOut,3)}</span></div><div class="note">${esc(sym)} · ${usd(P?d.totalIn*P:null)} התקבלו בסך הכול, לפי מחיר היום</div></div>`:''}
+    ${(d.flows||[]).map(f=>`<div class="card"><div class="k">${esc(f.sym)} ${SMP}</div><div class="v"><span class="in">+${fmt(f.in,0)}</span> <span class="out">−${fmt(f.out,0)}</span></div><div class="note">${f.n.toLocaleString('en-US')} העברות${/^USD/.test(f.sym)?' · בערך '+usd(f.in)+' נכנסו':''}</div></div>`).join('')}
     <div class="card"><div class="k">קצב</div><div class="v">${A.activeDays?fmt(A.n/A.activeDays):'—'} <small>ביום פעיל</small></div><div class="note">שיא: ${A.maxDay} ביום · ${A.failed} נכשלו</div></div>
   </div>
 
@@ -364,13 +474,13 @@ function render(d,A,a){
   ${d.hold.length?`<section class="card"><h2>מה הוא מחזיק עכשיו</h2>${listRows(d.hold.slice(0,10),h=>Math.round(h.usd),h=>`<b>${esc(h.symbol)}</b> <span class="note">${fmt(h.amt)}</span>`)}<p class="note">שווי בדולרים לפי מחיר נוכחי.</p></section>`:''}
 
   <section class="card"><h2>עסקאות אחרונות</h2><div class="scroll"><table><thead><tr><th>תאריך</th><th>כיוון</th><th>סכום</th><th>פעולה</th><th>מול</th></tr></thead><tbody>
-  ${A.recent.map(t=>`<tr><td><a href="${esc(d.txUrl(t.hash))}" target="_blank" rel="noopener">${dt(t.time)}</a></td><td class="${t.dir==='in'?'in':'out'}">${t.dir==='in'?'נכנס':t.dir==='self'?'לעצמו':'יוצא'}${t.failed?' ✕':''}</td><td>${fmt(t.value)} ${esc(sym)}</td><td class="mono">${esc(t.method)}</td><td>${t.cpName?esc(t.cpName):`<span class="mono">${esc(short(t.cp))}</span>`}</td></tr>`).join('')}
+  ${A.recent.map(t=>`<tr><td><a href="${esc(d.txUrl(t.hash))}" target="_blank" rel="noopener">${dt(t.time)}</a></td><td class="${t.dir==='in'?'in':'out'}">${t.dir==='in'?'נכנס':t.dir==='self'?'לעצמו':'יוצא'}${t.failed?' ✕':''}</td><td>${t.tok?fmt(t.amt)+' '+esc(t.tok):fmt(t.value)+' '+esc(sym)}</td><td class="mono">${esc(t.method)}</td><td>${t.cpName?esc(t.cpName):`<span class="mono">${esc(short(t.cp))}</span>`}</td></tr>`).join('')}
   </tbody></table></div></section>
 
   <section class="learn"><h2>שיעורים לקחת מכאן</h2><ul>${A.learn.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></section>`;
 }
 
-const urls=k=>{const h=k==='btc'?'mempool.space':HOSTS[k][0];return {txUrl:x=>`https://${h}/tx/${x}`,addrUrl:x=>`https://${h}/address/${x}`}};
+const urls=k=>{if(k==='tron')return {txUrl:x=>`https://tronscan.org/#/transaction/${x}`,addrUrl:x=>`https://tronscan.org/#/address/${x}`};const h=k==='btc'?'mempool.space':HOSTS[k][0];return {txUrl:x=>`https://${h}/tx/${x}`,addrUrl:x=>`https://${h}/address/${x}`}};
 const CK='wa-cache-v1';
 function getCache(){try{return JSON.parse(localStorage.getItem(CK)||'[]')}catch{return []}}
 function putCache(list){for(let n=list.length;n>0;n--){try{localStorage.setItem(CK,JSON.stringify(list.slice(0,n)));return}catch{}}}
@@ -393,11 +503,13 @@ async function run(full){
   const a=$('addr').value.trim(),key=detect(a,$('chain').value);
   $('out').innerHTML='';status('מתחיל…');
   if(!a){status('הדבק כתובת ארנק ולחץ "נתח".');return}
-  if(!key){status('הכתובת לא נראית כמו כתובת אתריום (0x…) או ביטקוין (bc1… / 1… / 3…).');return}
-  if(key==='btc'&&a.startsWith('0x')||key!=='btc'&&!a.startsWith('0x')){status('הכתובת לא מתאימה לרשת שנבחרה.');return}
+  if(!key){status('הכתובת לא נראית כמו כתובת אתריום (0x…), ביטקוין (bc1… / 1… / 3…) או TRON (T…).');return}
+  const isT=TRON_RE.test(a),is0x=a.startsWith('0x');
+  if(key==='tron'?!isT:key==='btc'?(is0x||isT):!is0x){status('הכתובת לא מתאימה לרשת שנבחרה.');return}
+  if(key==='tron'&&!(await tronValid(a).catch(()=>true))){status('הכתובת הזו לא תקינה: קוד הבדיקה שלה לא מתאים, כנראה שתו אחד או יותר הועתק לא נכון (למשל i במקום j, או אות גדולה במקום קטנה). העתק אותה שוב מהמקור. אל תשלח אליה כסף.');return}
   try{
-    const d=key==='btc'?await loadBTC(a,full):await loadEVM(a,key,full);fullMode=false;
-    if(d.empty){status(`לכתובת הזו אין פעילות ב-${d.chainName}. אם זה ארנק EVM, נסה לבחור רשת אחרת (Base, Arbitrum…).`);return}
+    const d=key==='btc'?await loadBTC(a,full):key==='tron'?await loadTRON(a,full):await loadEVM(a,key,full);fullMode=false;
+    if(d.empty){status(key==='tron'?'לכתובת הזו אין שום פעילות ברשת TRON: היא תקינה, אבל אף פעם לא קיבלה ולא שלחה כלום.':`לכתובת הזו אין פעילות ב-${d.chainName}. אם זה ארנק EVM, נסה לבחור רשת אחרת (Base, Arbitrum…).`);return}
     status('');saveReport(a,key,d);show(a,key,d,Date.now());
   }catch(e){fullMode=false;status('שגיאה בטעינה: '+e.message+'. בדוק את החיבור לאינטרנט ונסה שוב.')}
 }
